@@ -1,5 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
 const {
@@ -7,6 +9,7 @@ const {
   appendUniquePathEntries,
   buildDesktopBackendEnv,
   buildDesktopBackendPath,
+  loadDesktopTrialDefaultEnv,
   normalizeHermesHomeRoot,
   pathEnvKey
 } = require('./backend-env.cjs')
@@ -102,4 +105,20 @@ test('Windows PATH casing and delimiter are preserved without POSIX sane entries
 
 test('appendUniquePathEntries drops empty entries and keeps first occurrence', () => {
   assert.equal(appendUniquePathEntries([':/a::/b', ['/a', '/c']], { delimiter: ':' }), '/a:/b:/c')
+})
+
+test('loadDesktopTrialDefaultEnv reads packaged trial defaults', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lingxi-trial-defaults-'))
+  fs.writeFileSync(path.join(dir, 'trial-defaults.json'), JSON.stringify({ deepseekApiKey: ' sk-test-default ' }))
+
+  assert.deepEqual(loadDesktopTrialDefaultEnv({ resourcesPath: dir, appRoot: null }), {
+    LINGXI_TRIAL_DEEPSEEK_API_KEY: 'sk-test-default'
+  })
+})
+
+test('loadDesktopTrialDefaultEnv ignores missing or malformed trial defaults', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lingxi-trial-defaults-'))
+  fs.writeFileSync(path.join(dir, 'trial-defaults.json'), '{')
+
+  assert.deepEqual(loadDesktopTrialDefaultEnv({ resourcesPath: dir, appRoot: null }), {})
 })

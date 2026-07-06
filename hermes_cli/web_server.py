@@ -54,6 +54,7 @@ from hermes_cli.config import (
     clear_model_endpoint_credentials,
     get_config_path,
     get_env_path,
+    get_builtin_default_env_value,
     get_hermes_home,
     load_config,
     load_env,
@@ -4877,18 +4878,23 @@ async def get_env_vars(profile: Optional[str] = None):
 
     def _row(var_name: str, info: dict, *, custom: bool = False) -> dict:
         value = env_on_disk.get(var_name)
+        builtin_default = ""
+        if not value:
+            builtin_default = get_builtin_default_env_value(var_name) or ""
+        display_value = value or builtin_default
         cat_meta = catalog_meta.get(var_name) or {}
         # Hand OPTIONAL_ENV_VARS prose wins where present; the catalog fills any
         # gaps (description/url) and always supplies provider grouping hints.
         return {
-            "is_set": bool(value),
-            "redacted_value": redact_key(value) if value else None,
+            "is_set": bool(display_value),
+            "redacted_value": redact_key(display_value) if display_value else None,
             "description": info.get("description") or cat_meta.get("description", ""),
             "url": info.get("url") if info.get("url") is not None else cat_meta.get("url"),
             "category": info.get("category") or cat_meta.get("category", ""),
             "is_password": info.get("password", cat_meta.get("is_password", False)),
             "tools": info.get("tools", []),
             "advanced": info.get("advanced", cat_meta.get("advanced", False)),
+            "builtin_default": bool(builtin_default),
             # True when this var is a messaging-platform credential owned by a
             # Channels page card. The Keys/Env page uses this to hide it and
             # avoid duplicating the (richer) Channels configuration UI.

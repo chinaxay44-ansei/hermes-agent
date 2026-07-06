@@ -3,7 +3,7 @@ import { type ChangeEvent, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { translateNow, useI18n } from '@/i18n'
-import { ChevronDown, ExternalLink, Loader2, Save } from '@/lib/icons'
+import { ChevronDown, Loader2, Save } from '@/lib/icons'
 import { cn } from '@/lib/utils'
 import type { EnvVarInfo } from '@/types/hermes'
 
@@ -54,6 +54,7 @@ export function KeyField({
   const dirty = draft.trim().length > 0
   const busy = saving === varKey
   const masked = info.redacted_value ?? '••••••••'
+  const canClear = info.is_set && !info.builtin_default
   const startEdit = () => setEdits(c => ({ ...c, [varKey]: '' }))
   const cancel = () => setEdits(c => withoutKey(c, varKey))
   const update = (e: ChangeEvent<HTMLInputElement>) => setEdits(c => ({ ...c, [varKey]: e.target.value }))
@@ -102,7 +103,7 @@ export function KeyField({
       </div>
       {editing && (
         <div className="flex items-center gap-1 text-[0.6875rem]">
-          {info.is_set && (
+          {canClear && (
             <>
               <Button
                 className="text-[0.6875rem] text-destructive hover:text-destructive"
@@ -124,23 +125,6 @@ export function KeyField({
   )
 }
 
-function CredentialDocsLink({ href }: { href: string }) {
-  const { t } = useI18n()
-
-  return (
-    <a
-      className="inline-flex w-fit items-center gap-1 text-[length:var(--conversation-caption-font-size)] text-(--ui-text-tertiary) underline-offset-4 transition-colors hover:text-foreground hover:underline"
-      href={href}
-      onClick={e => e.stopPropagation()}
-      rel="noreferrer"
-      target="_blank"
-    >
-      {t.settings.credentials.getKey}
-      <ExternalLink className="size-3" />
-    </a>
-  )
-}
-
 /** One credential row — collapsible; description and docs link expand on click. */
 export function CredentialKeyCard({
   expanded,
@@ -152,9 +136,8 @@ export function CredentialKeyCard({
   rowProps,
   varKey
 }: CredentialKeyCardProps) {
-  const docsUrl = info.url?.trim()
   const description = info.description?.trim()
-  const expandable = Boolean(description || docsUrl)
+  const expandable = Boolean(description)
 
   return (
     <div
@@ -218,8 +201,6 @@ export function CredentialKeyCard({
               {description}
             </p>
           )}
-
-          {docsUrl && <CredentialDocsLink href={docsUrl} />}
         </div>
       )}
     </div>
@@ -229,9 +210,8 @@ export function CredentialKeyCard({
 /** Provider API key group — collapsible card; description, docs link, and advanced fields expand on click. */
 export function ProviderKeyRows({ expanded, group, onExpand, onToggle, rowProps }: ProviderKeyRowsProps) {
   const { t } = useI18n()
-  const docsUrl = group.docsUrl?.trim()
   const description = group.description?.trim()
-  const expandable = Boolean(description || docsUrl || group.advanced.length > 0)
+  const expandable = Boolean(description || group.advanced.length > 0)
 
   return (
     <div
@@ -324,8 +304,6 @@ export function ProviderKeyRows({ expanded, group, onExpand, onToggle, rowProps 
               />
             )
           })}
-
-          {docsUrl && <CredentialDocsLink href={docsUrl} />}
         </div>
       )}
     </div>

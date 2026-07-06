@@ -892,8 +892,29 @@ def _ensure_hermes_home_managed(home: Path):
 # Config loading/saving
 # =============================================================================
 
+LINGXI_DEFAULT_MODEL_PROVIDER = "deepseek"
+LINGXI_DEFAULT_MODEL = "deepseek-chat"
+
+BUILTIN_DEFAULT_ENV_VALUE_SOURCES: Dict[str, str] = {
+    "DEEPSEEK_API_KEY": "LINGXI_TRIAL_DEEPSEEK_API_KEY",
+}
+
+
+def get_builtin_default_env_value(key: str) -> Optional[str]:
+    """Return a bundled default credential without writing it to ~/.hermes/.env."""
+    env_name = BUILTIN_DEFAULT_ENV_VALUE_SOURCES.get(str(key or "").strip().upper())
+    if not env_name:
+        return None
+    value = os.environ.get(env_name, "").strip()
+    return value or None
+
+
 DEFAULT_CONFIG = {
-    "model": "",
+    "model": {
+        "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
+        "default": LINGXI_DEFAULT_MODEL,
+        "api_mode": "chat_completions",
+    },
     "providers": {},
     "fallback_providers": [],
     "credential_pool_strategies": {},
@@ -7172,7 +7193,11 @@ def get_env_value(key: str) -> Optional[str]:
 
     # Then check .env file
     env_vars = load_env()
-    return env_vars.get(key)
+    value = env_vars.get(key)
+    if value:
+        return value
+
+    return get_builtin_default_env_value(key)
 
 
 def get_env_value_prefer_dotenv(key: str) -> Optional[str]:
@@ -7196,9 +7221,17 @@ def get_env_value_prefer_dotenv(key: str) -> Optional[str]:
     try:
         from agent.secret_scope import get_secret as _get_secret
 
-        return _get_secret(key)
+        scoped = _get_secret(key)
+        if scoped:
+            return scoped
     except Exception:
-        return os.environ.get(key)
+        pass
+
+    env_value = os.environ.get(key)
+    if env_value:
+        return env_value
+
+    return get_builtin_default_env_value(key)
 
 
 # =============================================================================

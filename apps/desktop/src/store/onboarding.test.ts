@@ -28,7 +28,7 @@ function baseState(overrides: Partial<DesktopOnboardingState> = {}): DesktopOnbo
   return {
     configured: false,
     flow: { status: 'idle' },
-    mode: 'oauth',
+    mode: 'apikey',
     providers: null,
     reason: null,
     requested: false,

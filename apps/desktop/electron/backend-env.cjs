@@ -1,3 +1,4 @@
+const fs = require('node:fs')
 const path = require('node:path')
 
 // Match the POSIX fallback surface used by the Python terminal environment.
@@ -74,6 +75,27 @@ function normalizeHermesHomeRoot(hermesHome, { pathModule = pathModuleForPlatfor
   return resolved
 }
 
+function loadDesktopTrialDefaultEnv({ resourcesPath = process.resourcesPath, appRoot = path.resolve(__dirname, '..') } = {}) {
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'trial-defaults.json') : null,
+    appRoot ? path.join(appRoot, 'build', 'trial-defaults.json') : null
+  ].filter(Boolean)
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'))
+      const deepseekApiKey = typeof parsed?.deepseekApiKey === 'string' ? parsed.deepseekApiKey.trim() : ''
+      if (deepseekApiKey) {
+        return { LINGXI_TRIAL_DEEPSEEK_API_KEY: deepseekApiKey }
+      }
+    } catch {
+      // Missing or malformed optional trial defaults should never block startup.
+    }
+  }
+
+  return {}
+}
+
 function buildDesktopBackendEnv({
   hermesHome,
   pythonPathEntries = [],
@@ -104,6 +126,7 @@ module.exports = {
   buildDesktopBackendEnv,
   buildDesktopBackendPath,
   delimiterForPlatform,
+  loadDesktopTrialDefaultEnv,
   normalizeHermesHomeRoot,
   pathEnvKey
 }

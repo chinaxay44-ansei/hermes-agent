@@ -1,40 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { atom } from 'nanostores'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { EnvVarInfo, OAuthProvider } from '@/types/hermes'
+import type { EnvVarInfo } from '@/types/hermes'
 
-const listOAuthProviders = vi.fn()
-const disconnectOAuthProvider = vi.fn()
 const getEnvVars = vi.fn()
-const startManualProviderOAuth = vi.fn()
-const onboarding = atom({ manual: false })
 
 vi.mock('@/hermes', () => ({
-  disconnectOAuthProvider: (providerId: string) => disconnectOAuthProvider(providerId),
-  getEnvVars: () => getEnvVars(),
-  listOAuthProviders: () => listOAuthProviders()
+  getEnvVars: () => getEnvVars()
 }))
-
-vi.mock('@/store/onboarding', () => ({
-  $desktopOnboarding: onboarding,
-  startManualProviderOAuth: (providerId: string) => startManualProviderOAuth(providerId)
-}))
-
-function provider(id: string, loggedIn: boolean, patch: Partial<OAuthProvider> = {}): OAuthProvider {
-  return {
-    cli_command: `hermes auth add ${id}`,
-    disconnectable: true,
-    docs_url: '',
-    flow: 'device_code',
-    id,
-    name: id === 'nous' ? 'Nous Portal' : 'MiniMax',
-    status: {
-      logged_in: loggedIn
-    },
-    ...patch
-  }
-}
 
 // One `/api/env` row (an EnvVarInfo) for the API-keys view. Mirrors the
 // `provider()` factory above: a valid base + per-test overrides, typed against
@@ -56,13 +29,7 @@ function keyVar(patch: Partial<EnvVarInfo> = {}): EnvVarInfo {
 }
 
 beforeEach(() => {
-  onboarding.set({ manual: false })
   getEnvVars.mockResolvedValue({})
-  disconnectOAuthProvider.mockResolvedValue({ ok: true, provider: 'nous' })
-  listOAuthProviders.mockResolvedValue({
-    providers: [provider('nous', true), provider('minimax-oauth', false)]
-  })
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
 afterEach(() => {
@@ -74,47 +41,32 @@ afterEach(() => {
 async function renderProvidersSettings() {
   const { ProvidersSettings } = await import('./providers-settings')
 
-  return render(<ProvidersSettings onClose={vi.fn()} onViewChange={vi.fn()} view="accounts" />)
+  return render(<ProvidersSettings />)
 }
 
 describe('ProvidersSettings', () => {
-  it('disconnects a connected provider account and refreshes the accounts list', async () => {
-    await renderProvidersSettings()
-
-    const remove = await screen.findByRole('button', { name: 'Remove Nous Portal' })
-    fireEvent.click(remove)
-
-    await waitFor(() => expect(disconnectOAuthProvider).toHaveBeenCalledWith('nous'))
-    expect(listOAuthProviders).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps provider selection separate from account removal', async () => {
-    await renderProvidersSettings()
-
-    fireEvent.click(await screen.findByText('Nous Portal'))
-
-    expect(startManualProviderOAuth).toHaveBeenCalledWith('nous')
-    expect(disconnectOAuthProvider).not.toHaveBeenCalled()
-  })
-
-  it('does not offer removal for externally managed providers', async () => {
-    listOAuthProviders.mockResolvedValue({
-      providers: [
-        provider('qwen-oauth', true, {
-          cli_command: 'hermes auth add qwen-oauth',
-          disconnect_hint: "Use `hermes auth add qwen-oauth` or that provider's CLI to remove it.",
-          disconnectable: false,
-          flow: 'external',
-          name: 'Qwen (via Qwen CLI)'
-        })
-      ]
+  it('renders only provider API keys and hides account sign-in UI', async () => {
+    getEnvVars.mockResolvedValue({
+      DEEPSEEK_API_KEY: keyVar({
+        is_set: true,
+        provider: 'deepseek',
+        provider_label: 'DeepSeek',
+        redacted_value: 'sk-...'
+      }),
+      NOUS_API_KEY: keyVar({
+        is_set: true,
+        provider: 'nous',
+        provider_label: 'Nous Portal',
+        redacted_value: 'sk-...'
+      })
     })
 
     await renderProvidersSettings()
 
-    expect(await screen.findByText('Qwen Code')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Remove Qwen Code' })).toBeNull()
-    expect(screen.getByText(/managed by its own CLI/)).toBeTruthy()
+    expect(await screen.findByText('DeepSeek')).toBeTruthy()
+    expect(screen.queryByText('连接账号')).toBeNull()
+    expect(screen.queryByText('Nous Portal')).toBeNull()
+    expect(screen.queryByText('改用 API 密钥？')).toBeNull()
   })
 
   it('renders a Keys card for a backend-tagged provider with no PROVIDER_GROUPS prefix', async () => {
@@ -129,10 +81,9 @@ describe('ProvidersSettings', () => {
         url: 'https://widgetai.example/keys'
       })
     })
-    listOAuthProviders.mockResolvedValue({ providers: [] })
 
     const { ProvidersSettings } = await import('./providers-settings')
-    render(<ProvidersSettings onClose={vi.fn()} onViewChange={vi.fn()} view="keys" />)
+    render(<ProvidersSettings />)
 
     expect(await screen.findByText('WidgetAI')).toBeTruthy()
   })
@@ -146,10 +97,9 @@ describe('ProvidersSettings', () => {
       ACME_API_KEY: keyVar({ provider: 'acme', provider_label: 'Acme' }),
       MIDDLE_API_KEY: keyVar({ provider: 'middle', provider_label: 'Middle' })
     })
-    listOAuthProviders.mockResolvedValue({ providers: [] })
 
     const { ProvidersSettings } = await import('./providers-settings')
-    render(<ProvidersSettings onClose={vi.fn()} onViewChange={vi.fn()} view="keys" />)
+    render(<ProvidersSettings />)
 
     // Equal priority → alphabetical tiebreak: Acme, Middle, Zebra.
     await screen.findByText('Acme')
@@ -157,7 +107,7 @@ describe('ProvidersSettings', () => {
     expect(labels).toEqual(['Acme', 'Middle', 'Zebra'])
 
     // Typing narrows the list to matching providers only.
-    const search = screen.getByPlaceholderText('Search providers…')
+    const search = screen.getByPlaceholderText('搜索提供方…')
     fireEvent.change(search, { target: { value: 'mid' } })
 
     await waitFor(() => expect(screen.queryByText('Acme')).toBeNull())
@@ -166,6 +116,6 @@ describe('ProvidersSettings', () => {
 
     // A non-matching query shows the empty-state copy.
     fireEvent.change(search, { target: { value: 'nonesuch-xyz' } })
-    expect(await screen.findByText('No providers match your search.')).toBeTruthy()
+    expect(await screen.findByText('没有匹配的提供方。')).toBeTruthy()
   })
 })

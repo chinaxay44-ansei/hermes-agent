@@ -107,6 +107,7 @@ export interface MemoryProviderOAuthStatus {
 
 export interface EnvVarInfo {
   advanced: boolean
+  builtin_default?: boolean
   category: string
   // True when this var is a messaging-platform credential owned by a card on
   // the dedicated Messaging page. The Keys page hides these to avoid

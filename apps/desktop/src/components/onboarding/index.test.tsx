@@ -56,18 +56,19 @@ afterEach(() => {
 })
 
 describe('onboarding Picker', () => {
-  it('features Nous Portal and hides other providers behind a disclosure', () => {
-    setProviders([provider('anthropic', 'Anthropic Claude'), provider('nous', 'Nous Portal')])
+  it('hides Nous Portal and shows remaining providers directly', () => {
+    setProviders([
+      provider('anthropic', 'Anthropic Claude'),
+      provider('claude-code', 'Claude Code'),
+      provider('nous', 'Nous Portal')
+    ])
     render(<Picker ctx={ctx} />)
 
-    expect(screen.getByText('Nous Portal')).toBeTruthy()
-    expect(screen.getByText('Recommended')).toBeTruthy()
-    expect(screen.queryByText('Anthropic API Key')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Other providers' }))
-
+    expect(screen.queryByText('Nous Portal')).toBeNull()
+    expect(screen.queryByText('Anthropic OAuth')).toBeNull()
+    expect(screen.queryByText('推荐')).toBeNull()
     expect(screen.getByText('Anthropic API Key')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Collapse' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '其他提供方' })).toBeNull()
   })
 
   it('shows every provider directly when Nous Portal is absent', () => {
@@ -76,15 +77,15 @@ describe('onboarding Picker', () => {
 
     expect(screen.getByText('Anthropic API Key')).toBeTruthy()
     expect(screen.getByText('OpenAI OAuth (ChatGPT)')).toBeTruthy()
-    expect(screen.queryByText('Other sign-in options')).toBeNull()
-    expect(screen.queryByText('Recommended')).toBeNull()
+    expect(screen.queryByText('其他提供方')).toBeNull()
+    expect(screen.queryByText('推荐')).toBeNull()
   })
 
   it('offers "choose later" on first run and persists the skip', () => {
     setProviders([provider('nous', 'Nous Portal')])
     render(<Picker ctx={ctx} />)
 
-    const skip = screen.getByRole('button', { name: "I'll choose a provider later" })
+    const skip = screen.getByRole('button', { name: '稍后再选择提供方' })
 
     fireEvent.click(skip)
 
@@ -97,6 +98,6 @@ describe('onboarding Picker', () => {
     $desktopOnboarding.set({ ...$desktopOnboarding.get(), manual: true })
     render(<Picker ctx={ctx} />)
 
-    expect(screen.queryByRole('button', { name: "I'll choose a provider later" })).toBeNull()
+    expect(screen.queryByRole('button', { name: '稍后再选择提供方' })).toBeNull()
   })
 })

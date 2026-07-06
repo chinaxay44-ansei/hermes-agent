@@ -46,8 +46,7 @@ export const providerGroup = (key: string) => {
 }
 
 export const providerMeta = (name: string) =>
-  PROVIDER_GROUPS.find(g => g.name === name && (g.description || g.docsUrl)) ??
-  PROVIDER_GROUPS.find(g => g.name === name)
+  PROVIDER_GROUPS.find(g => g.name === name && g.description) ?? PROVIDER_GROUPS.find(g => g.name === name)
 
 export const providerPriority = (name: string) => providerMeta(name)?.priority ?? 99
 
