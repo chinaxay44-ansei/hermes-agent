@@ -75,7 +75,7 @@ const {
   reviewUnstage
 } = require('./git-review-ops.cjs')
 const { scanGitRepos } = require('./git-repo-scan.cjs')
-const { OFFICIAL_REPO_HTTPS_URL, isOfficialSshRemote } = require('./update-remote.cjs')
+const { OFFICIAL_REPO_HTTPS_URL, canonicalGitHubRemote, isOfficialSshRemote } = require('./update-remote.cjs')
 const { resolveBehindCount, shouldCountCommits } = require('./update-count.cjs')
 const { runRebuildWithRetry } = require('./update-rebuild.cjs')
 const {
@@ -169,6 +169,10 @@ const IS_WINDOWS = process.platform === 'win32'
 const IS_WSL = isWslEnvironment()
 const APP_ROOT = app.getAppPath()
 const DESKTOP_TRIAL_DEFAULT_ENV = loadDesktopTrialDefaultEnv({ appRoot: APP_ROOT })
+const DESKTOP_LINGXI_DEFAULT_ENV = {
+  LINGXI_DESKTOP_DEFAULTS: '1',
+  ...DESKTOP_TRIAL_DEFAULT_ENV
+}
 
 function hiddenWindowsChildOptions(options = {}) {
   if (!IS_WINDOWS || Object.prototype.hasOwnProperty.call(options, 'windowsHide')) {
@@ -223,6 +227,7 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
 app.commandLine.appendSwitch('disable-background-timer-throttling')
 
 const SOURCE_REPO_ROOT = path.resolve(APP_ROOT, '../..')
+const LINGXI_SOURCE_REPO_CANONICAL = 'github.com/chinaxay44-ansei/hermes-agent'
 
 // Build-time install stamp -- the git ref this .exe was built against.
 //
@@ -1710,6 +1715,24 @@ function resolveGitBinary() {
   return _gitBinaryCache
 }
 
+function gitOutputSync(cwd, args) {
+  try {
+    const gitArgs = IS_WINDOWS ? ['-c', 'windows.appendAtomically=false', ...args] : args
+    return execFileSync(
+      resolveGitBinary(),
+      gitArgs,
+      hiddenWindowsChildOptions({
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      })
+    )
+      .trim()
+  } catch {
+    return ''
+  }
+}
+
 // resolveGhBinary — locate the GitHub CLI. GUI-launched apps get a minimal PATH
 // that omits Homebrew (/opt/homebrew/bin, /usr/local/bin) where `gh` usually
 // lives, so a bare spawn('gh') ENOENTs even though `gh` works in the user's
@@ -2688,19 +2711,43 @@ function isActiveRuntimeUsable() {
   )
 }
 
+function activeRuntimeStampMismatchReason() {
+  if (!IS_PACKAGED || !INSTALL_STAMP?.commit) return null
+  if (!directoryExists(path.join(ACTIVE_HERMES_ROOT, '.git'))) {
+    return `active checkout has no git metadata at ${ACTIVE_HERMES_ROOT}`
+  }
+
+  const actualHead = gitOutputSync(ACTIVE_HERMES_ROOT, ['rev-parse', 'HEAD']).toLowerCase()
+  const expectedHead = String(INSTALL_STAMP.commit || '').trim().toLowerCase()
+  if (!actualHead) return `active checkout head could not be read at ${ACTIVE_HERMES_ROOT}`
+  if (!(actualHead === expectedHead || actualHead.startsWith(expectedHead) || expectedHead.startsWith(actualHead))) {
+    return `active checkout is ${actualHead.slice(0, 12)}, package expects ${expectedHead.slice(0, 12)}`
+  }
+
+  const origin = gitOutputSync(ACTIVE_HERMES_ROOT, ['remote', 'get-url', 'origin'])
+  const canonicalOrigin = canonicalGitHubRemote(origin)
+  if (canonicalOrigin !== LINGXI_SOURCE_REPO_CANONICAL) {
+    return `active checkout origin is ${origin || '(missing)'}, package expects ${LINGXI_SOURCE_REPO_CANONICAL}`
+  }
+
+  return null
+}
+
+function activeRuntimeMatchesPackagedStamp() {
+  return !activeRuntimeStampMismatchReason()
+}
+
 function isBootstrapComplete() {
   const marker = readBootstrapMarker()
   if (!marker || typeof marker !== 'object') return false
   if (marker.schemaVersion !== BOOTSTRAP_MARKER_SCHEMA_VERSION) return false
   if (typeof marker.pinnedCommit !== 'string' || marker.pinnedCommit.length < 7) return false
-  // We DELIBERATELY do NOT verify that the checkout is currently at the
-  // pinned commit -- users update via the in-app update path or `hermes
-  // update`, which moves HEAD legitimately. The marker just attests "we
-  // ran the bootstrap successfully at least once." We DO additionally require
-  // a runnable venv: an interrupted or split-home install can leave the marker
-  // + checkout without a venv, and trusting that spawns a dead backend
-  // ("gateway offline") instead of re-running bootstrap to repair it.
-  return isActiveRuntimeUsable()
+  // For packaged Lingxi installers, the active checkout must still match the
+  // build stamp so a machine with an older official Hermes install refreshes
+  // to the white-label fork before launch. We also require a runnable venv: an
+  // interrupted or split-home install can leave the marker + checkout without
+  // a venv, and trusting that spawns a dead backend ("gateway offline").
+  return activeRuntimeMatchesPackagedStamp() && isActiveRuntimeUsable()
 }
 
 function writeBootstrapMarker(payload) {
@@ -2911,6 +2958,23 @@ function createActiveBackend(backendArgs) {
   }
 }
 
+function createBootstrapNeededBackend(backendArgs, label = 'Lingxi not installed yet; bootstrap required') {
+  return {
+    kind: 'bootstrap-needed',
+    label,
+    command: null,
+    args: backendArgs,
+    bootstrap: true,
+    env: {},
+    shell: false,
+    // Hints for the bootstrap runner / UI layer:
+    activeRoot: ACTIVE_HERMES_ROOT,
+    installStamp: INSTALL_STAMP, // may be null in dev
+    isPackaged: IS_PACKAGED,
+    platform: process.platform
+  }
+}
+
 function resolveHermesBackend(backendArgs) {
   // 1. Explicit override -- HERMES_DESKTOP_HERMES_ROOT points at a developer
   //    checkout. Honour it as-is (no bootstrap; the user is driving).
@@ -2937,6 +3001,23 @@ function resolveHermesBackend(backendArgs) {
   //    (applyUpdates -> git pull) or `hermes update` from the CLI.
   if (isBootstrapComplete()) {
     return createActiveBackend(backendArgs)
+  }
+
+  // Packaged Lingxi installers are pinned to a known fork commit. If the
+  // shared Hermes install directory still contains an older official checkout,
+  // refresh it before considering any `hermes` on PATH so first launch uses
+  // the Lingxi defaults bundled with this installer.
+  if (IS_PACKAGED && INSTALL_STAMP?.commit) {
+    const mismatchReason = activeRuntimeStampMismatchReason()
+    if (mismatchReason) {
+      rememberLog(`[bootstrap] active Lingxi runtime refresh required: ${mismatchReason}`)
+      return createBootstrapNeededBackend(backendArgs, `Lingxi runtime refresh required: ${mismatchReason}`)
+    }
+
+    if (isActiveRuntimeUsable()) {
+      rememberLog('[bootstrap] active Lingxi runtime matches package stamp; using it without external CLI fallback')
+      return createActiveBackend(backendArgs)
+    }
   }
 
   // 4. Existing `hermes` on PATH -- installed via install.ps1 / install.sh from
@@ -3038,20 +3119,7 @@ function resolveHermesBackend(backendArgs) {
   //    resolveHermesBackend was the old "no payload" path and forced the
   //    user into a dead end. With the bootstrap protocol, "no install yet"
   //    is a recoverable state the GUI can drive through.
-  return {
-    kind: 'bootstrap-needed',
-    label: 'Lingxi not installed yet; bootstrap required',
-    command: null,
-    args: backendArgs,
-    bootstrap: true,
-    env: {},
-    shell: false,
-    // Hints for the bootstrap runner / UI layer:
-    activeRoot: ACTIVE_HERMES_ROOT,
-    installStamp: INSTALL_STAMP, // may be null in dev
-    isPackaged: IS_PACKAGED,
-    platform: process.platform
-  }
+  return createBootstrapNeededBackend(backendArgs)
 }
 
 async function ensureRuntime(backend) {
@@ -5302,7 +5370,7 @@ async function spawnPoolBackend(profile, entry) {
     hiddenWindowsChildOptions({
       cwd: hermesCwd,
       env: {
-        ...DESKTOP_TRIAL_DEFAULT_ENV,
+        ...DESKTOP_LINGXI_DEFAULT_ENV,
         ...process.env,
         HERMES_HOME,
         ...backend.env,
@@ -5521,7 +5589,7 @@ async function startHermes() {
       hiddenWindowsChildOptions({
         cwd: hermesCwd,
         env: {
-          ...DESKTOP_TRIAL_DEFAULT_ENV,
+          ...DESKTOP_LINGXI_DEFAULT_ENV,
           ...process.env,
           // Explicitly pin HERMES_HOME for the child so Python's get_hermes_home()
           // resolves to the SAME location our resolveHermesHome() picked. Without

@@ -894,6 +894,14 @@ def _ensure_hermes_home_managed(home: Path):
 
 LINGXI_DEFAULT_MODEL_PROVIDER = "deepseek"
 LINGXI_DEFAULT_MODEL = "deepseek-chat"
+LINGXI_DESKTOP_DEFAULTS_ENV = "LINGXI_DESKTOP_DEFAULTS"
+LINGXI_DESKTOP_DEFAULTS_MARKER = ".lingxi-desktop-defaults-v1"
+LINGXI_DESKTOP_DEFAULT_PRESERVE_KEYS: Set[Tuple[str, ...]] = {
+    ("display", "language"),
+    ("model", "provider"),
+    ("model", "default"),
+    ("model", "api_mode"),
+}
 
 BUILTIN_DEFAULT_ENV_VALUE_SOURCES: Dict[str, str] = {
     "DEEPSEEK_API_KEY": "LINGXI_TRIAL_DEEPSEEK_API_KEY",
@@ -907,6 +915,82 @@ def get_builtin_default_env_value(key: str) -> Optional[str]:
         return None
     value = os.environ.get(env_name, "").strip()
     return value or None
+
+
+def _lingxi_desktop_defaults_enabled() -> bool:
+    value = os.environ.get(LINGXI_DESKTOP_DEFAULTS_ENV, "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def _raw_model_is_legacy_default(raw_model: Any) -> bool:
+    if raw_model is None:
+        return True
+    if isinstance(raw_model, str):
+        return raw_model.strip() == ""
+    if not isinstance(raw_model, dict):
+        return False
+
+    provider = str(raw_model.get("provider") or "").strip().lower()
+    default_model = str(
+        raw_model.get("default")
+        or raw_model.get("name")
+        or raw_model.get("model")
+        or ""
+    ).strip()
+    base_url = str(raw_model.get("base_url") or "").strip()
+    api_key = str(raw_model.get("api_key") or raw_model.get("api") or "").strip()
+    return provider in {"", "auto"} and not default_model and not base_url and not api_key
+
+
+def _write_lingxi_desktop_defaults_marker(marker_path: Path) -> None:
+    marker_path.parent.mkdir(parents=True, exist_ok=True)
+    marker_path.write_text("applied\n", encoding="utf-8")
+    _secure_file(marker_path)
+
+
+def _apply_lingxi_desktop_defaults(
+    config: Dict[str, Any],
+    raw_user_config: Dict[str, Any],
+    config_path: Path,
+) -> Dict[str, Any]:
+    """Prefer Lingxi trial defaults when the desktop sees an old untouched config."""
+    if not _lingxi_desktop_defaults_enabled():
+        return config
+    marker_path = config_path.parent / LINGXI_DESKTOP_DEFAULTS_MARKER
+    if marker_path.exists():
+        return config
+
+    should_persist = False
+    raw_display = raw_user_config.get("display") if isinstance(raw_user_config, dict) else {}
+    raw_language = raw_display.get("language") if isinstance(raw_display, dict) else None
+    if raw_language is None or str(raw_language).strip().lower() in {"", "en"}:
+        display_config = config.get("display")
+        if not isinstance(display_config, dict):
+            display_config = {}
+            config["display"] = display_config
+        display_config["language"] = "zh"
+        should_persist = True
+
+    raw_model = raw_user_config.get("model") if isinstance(raw_user_config, dict) else None
+    if _raw_model_is_legacy_default(raw_model):
+        config["model"] = {
+            "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
+            "default": LINGXI_DEFAULT_MODEL,
+            "api_mode": "chat_completions",
+        }
+        should_persist = True
+
+    try:
+        if should_persist:
+            if is_managed():
+                logger.warning("Lingxi desktop defaults were applied in-memory only because config is managed")
+                return config
+            save_config(config, preserve_keys=LINGXI_DESKTOP_DEFAULT_PRESERVE_KEYS)
+        _write_lingxi_desktop_defaults_marker(marker_path)
+    except Exception as exc:
+        logger.warning("Failed to persist Lingxi desktop defaults: %s", exc)
+
+    return config
 
 
 DEFAULT_CONFIG = {
@@ -1743,7 +1827,7 @@ DEFAULT_CONFIG = {
         # handful of gateway slash-command replies).  Does NOT affect agent
         # responses, log lines, tool outputs, or slash-command descriptions.
         # Supported: en, zh, ja, de, es, fr, tr, uk.  Unknown values fall back to en.
-        "language": "en",
+        "language": "zh",
         # TUI busy indicator style: kaomoji (default), emoji, unicode (braille
         # spinner), or ascii.  Live-swappable via `/indicator <style>`.
         "tui_status_indicator": "kaomoji",
@@ -6436,11 +6520,13 @@ def _load_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
             return copy.deepcopy(cached[4]) if want_deepcopy else cached[4]
 
         config = copy.deepcopy(DEFAULT_CONFIG)
+        raw_user_config: Dict[str, Any] = {}
 
         if user_sig is not None:
             try:
                 with open(config_path, encoding="utf-8") as f:
                     user_config = fast_safe_load(f) or {}
+                raw_user_config = copy.deepcopy(user_config) if isinstance(user_config, dict) else {}
 
                 if "max_turns" in user_config:
                     agent_user_config = dict(user_config.get("agent") or {})
@@ -6453,6 +6539,7 @@ def _load_config_impl(*, want_deepcopy: bool) -> Dict[str, Any]:
             except Exception as e:
                 _warn_config_parse_failure(config_path, e)
 
+        config = _apply_lingxi_desktop_defaults(config, raw_user_config, config_path)
         normalized = _normalize_root_model_keys(_normalize_max_turns_config(config))
         expanded = _expand_env_vars(normalized)
         # Managed scope wins at the leaf. Applied AFTER user expansion so a user

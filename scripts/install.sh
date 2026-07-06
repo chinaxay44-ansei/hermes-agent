@@ -1219,6 +1219,7 @@ clone_repo() {
             # every ref, and this repo carries thousands of auto-generated
             # branches — on a non-single-branch checkout that turns each update
             # into a multi-minute download that can stall the installer.
+            git remote set-url origin "$REPO_URL_HTTPS" 2>/dev/null || git remote add origin "$REPO_URL_HTTPS" 2>/dev/null || true
             git remote set-branches origin "$BRANCH" 2>/dev/null || true
             git fetch origin "$BRANCH"
             git checkout "$BRANCH"
