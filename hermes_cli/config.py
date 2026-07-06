@@ -895,7 +895,13 @@ def _ensure_hermes_home_managed(home: Path):
 LINGXI_DEFAULT_MODEL_PROVIDER = "deepseek"
 LINGXI_DEFAULT_MODEL = "deepseek-chat"
 LINGXI_DESKTOP_DEFAULTS_ENV = "LINGXI_DESKTOP_DEFAULTS"
-LINGXI_DESKTOP_DEFAULTS_MARKER = ".lingxi-desktop-defaults-v1"
+LINGXI_DESKTOP_DEFAULTS_MARKER = ".lingxi-desktop-defaults-v2"
+LINGXI_PREVIOUS_DEEPSEEK_DEFAULT_MODELS = {
+    "deepseek-v4-flash",
+    "deepseek/deepseek-v4-flash",
+    "deepseek-v4-pro",
+    "deepseek/deepseek-v4-pro",
+}
 LINGXI_DESKTOP_DEFAULT_PRESERVE_KEYS: Set[Tuple[str, ...]] = {
     ("display", "language"),
     ("model", "provider"),
@@ -942,6 +948,29 @@ def _raw_model_is_legacy_default(raw_model: Any) -> bool:
     return provider in {"", "auto"} and not default_model and not base_url and not api_key
 
 
+def _raw_model_needs_lingxi_default(raw_model: Any) -> bool:
+    if _raw_model_is_legacy_default(raw_model):
+        return True
+    if not isinstance(raw_model, dict):
+        return False
+
+    provider = str(raw_model.get("provider") or "").strip().lower()
+    default_model = str(
+        raw_model.get("default")
+        or raw_model.get("name")
+        or raw_model.get("model")
+        or ""
+    ).strip().lower()
+    base_url = str(raw_model.get("base_url") or "").strip()
+    api_key = str(raw_model.get("api_key") or raw_model.get("api") or "").strip()
+    return (
+        provider == LINGXI_DEFAULT_MODEL_PROVIDER
+        and default_model in LINGXI_PREVIOUS_DEEPSEEK_DEFAULT_MODELS
+        and not base_url
+        and not api_key
+    )
+
+
 def _write_lingxi_desktop_defaults_marker(marker_path: Path) -> None:
     marker_path.parent.mkdir(parents=True, exist_ok=True)
     marker_path.write_text("applied\n", encoding="utf-8")
@@ -972,7 +1001,7 @@ def _apply_lingxi_desktop_defaults(
         should_persist = True
 
     raw_model = raw_user_config.get("model") if isinstance(raw_user_config, dict) else None
-    if _raw_model_is_legacy_default(raw_model):
+    if _raw_model_needs_lingxi_default(raw_model):
         config["model"] = {
             "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
             "default": LINGXI_DEFAULT_MODEL,
