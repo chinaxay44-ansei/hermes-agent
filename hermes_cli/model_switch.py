@@ -1452,7 +1452,8 @@ def list_authenticated_providers(
         fetch_models_dev,
         get_provider_info as _mdev_pinfo,
     )
-    from hermes_cli.auth import PROVIDER_REGISTRY
+    from hermes_cli.auth import PROVIDER_REGISTRY, has_usable_secret
+    from hermes_cli.config import get_env_value_prefer_dotenv
     from hermes_cli.models import (
         OPENROUTER_MODELS, _PROVIDER_MODELS,
         _MODELS_DEV_PREFERRED, _merge_with_models_dev, cached_provider_model_ids,
@@ -1632,8 +1633,10 @@ def list_authenticated_providers(
             if not isinstance(env_vars, list):
                 continue
 
-        # Check if any env var is set
-        has_creds = any(os.environ.get(ev) for ev in env_vars)
+        # Check if any env var is set. Route through config's resolver so
+        # bundled desktop defaults count even when they are intentionally not
+        # written to ~/.hermes/.env.
+        has_creds = any(has_usable_secret(get_env_value_prefer_dotenv(ev) or "") for ev in env_vars)
         if not has_creds:
             try:
                 from hermes_cli.auth import _load_auth_store

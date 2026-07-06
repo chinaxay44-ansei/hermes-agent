@@ -86,7 +86,10 @@ function loadDesktopTrialDefaultEnv({ resourcesPath = process.resourcesPath, app
       const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'))
       const deepseekApiKey = typeof parsed?.deepseekApiKey === 'string' ? parsed.deepseekApiKey.trim() : ''
       if (deepseekApiKey) {
-        return { LINGXI_TRIAL_DEEPSEEK_API_KEY: deepseekApiKey }
+        return {
+          DEEPSEEK_API_KEY: deepseekApiKey,
+          LINGXI_TRIAL_DEEPSEEK_API_KEY: deepseekApiKey
+        }
       }
     } catch {
       // Missing or malformed optional trial defaults should never block startup.

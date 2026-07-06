@@ -1487,10 +1487,12 @@ def is_provider_explicitly_configured(provider_id: str) -> bool:
     _IMPLICIT_ENV_VARS = {"CLAUDE_CODE_OAUTH_TOKEN"}
     pconfig = PROVIDER_REGISTRY.get(normalized)
     if pconfig and pconfig.auth_type == "api_key":
+        from hermes_cli.config import get_env_value_prefer_dotenv
+
         for env_var in pconfig.api_key_env_vars:
             if env_var in _IMPLICIT_ENV_VARS:
                 continue
-            if has_usable_secret(os.getenv(env_var, "")):
+            if has_usable_secret(get_env_value_prefer_dotenv(env_var) or ""):
                 return True
 
     return False
@@ -1731,8 +1733,10 @@ def resolve_provider(
         # also requires explicit selection.
         if pid in {"copilot", "lmstudio"}:
             continue
+        from hermes_cli.config import get_env_value_prefer_dotenv
+
         for env_var in pconfig.api_key_env_vars:
-            if has_usable_secret(os.getenv(env_var, "")):
+            if has_usable_secret(get_env_value_prefer_dotenv(env_var) or ""):
                 # An exported API key now wins over a logged-in OAuth provider
                 # (the #29285 fix). Surface that so a user who deliberately uses
                 # OAuth but has a stale key in ~/.hermes/.env isn't silently

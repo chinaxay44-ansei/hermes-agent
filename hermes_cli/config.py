@@ -895,18 +895,48 @@ def _ensure_hermes_home_managed(home: Path):
 LINGXI_DEFAULT_MODEL_PROVIDER = "deepseek"
 LINGXI_DEFAULT_MODEL = "deepseek-chat"
 LINGXI_DESKTOP_DEFAULTS_ENV = "LINGXI_DESKTOP_DEFAULTS"
-LINGXI_DESKTOP_DEFAULTS_MARKER = ".lingxi-desktop-defaults-v2"
+LINGXI_DESKTOP_DEFAULTS_MARKER = ".lingxi-desktop-defaults-v3"
 LINGXI_PREVIOUS_DEEPSEEK_DEFAULT_MODELS = {
     "deepseek-v4-flash",
     "deepseek/deepseek-v4-flash",
     "deepseek-v4-pro",
     "deepseek/deepseek-v4-pro",
 }
+LINGXI_PREVIOUS_DEFAULT_MODEL_PROVIDERS = {
+    "auto",
+    "moa",
+    "nous",
+    "openrouter",
+}
+LINGXI_DEFAULT_MODEL_CONFIG = {
+    "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
+    "default": LINGXI_DEFAULT_MODEL,
+    "api_mode": "chat_completions",
+}
+LINGXI_DEFAULT_MOA_CONFIG = {
+    "default_preset": "default",
+    "active_preset": "",
+    "save_traces": False,
+    "trace_dir": "",
+    "presets": {
+        "default": {
+            "reference_models": [
+                {"provider": LINGXI_DEFAULT_MODEL_PROVIDER, "model": LINGXI_DEFAULT_MODEL},
+            ],
+            "aggregator": {"provider": LINGXI_DEFAULT_MODEL_PROVIDER, "model": LINGXI_DEFAULT_MODEL},
+            "reference_temperature": 0.6,
+            "aggregator_temperature": 0.4,
+            "max_tokens": 4096,
+            "enabled": True,
+        }
+    },
+}
 LINGXI_DESKTOP_DEFAULT_PRESERVE_KEYS: Set[Tuple[str, ...]] = {
     ("display", "language"),
     ("model", "provider"),
     ("model", "default"),
     ("model", "api_mode"),
+    ("moa",),
 }
 
 BUILTIN_DEFAULT_ENV_VALUE_SOURCES: Dict[str, str] = {
@@ -964,11 +994,45 @@ def _raw_model_needs_lingxi_default(raw_model: Any) -> bool:
     base_url = str(raw_model.get("base_url") or "").strip()
     api_key = str(raw_model.get("api_key") or raw_model.get("api") or "").strip()
     return (
-        provider == LINGXI_DEFAULT_MODEL_PROVIDER
-        and default_model in LINGXI_PREVIOUS_DEEPSEEK_DEFAULT_MODELS
-        and not base_url
-        and not api_key
-    )
+        (
+            provider == LINGXI_DEFAULT_MODEL_PROVIDER
+            and default_model in LINGXI_PREVIOUS_DEEPSEEK_DEFAULT_MODELS
+        )
+        or provider in LINGXI_PREVIOUS_DEFAULT_MODEL_PROVIDERS
+    ) and not base_url and not api_key
+
+
+def _raw_moa_needs_lingxi_default(raw_moa: Any) -> bool:
+    if raw_moa is None:
+        return False
+
+    try:
+        from hermes_cli.moa_config import normalize_moa_config
+
+        moa = normalize_moa_config(raw_moa)
+    except Exception:
+        return True
+
+    presets = moa.get("presets", {}) if isinstance(moa, dict) else {}
+    if not isinstance(presets, dict):
+        return True
+
+    for preset in presets.values():
+        if not isinstance(preset, dict):
+            return True
+        slots = list(preset.get("reference_models") or [])
+        slots.append(preset.get("aggregator") or {})
+        for slot in slots:
+            if not isinstance(slot, dict):
+                return True
+            provider = str(slot.get("provider") or "").strip().lower()
+            model = str(slot.get("model") or "").strip().lower()
+            if (
+                provider != LINGXI_DEFAULT_MODEL_PROVIDER
+                or model != LINGXI_DEFAULT_MODEL
+            ):
+                return True
+    return False
 
 
 def _write_lingxi_desktop_defaults_marker(marker_path: Path) -> None:
@@ -1002,11 +1066,12 @@ def _apply_lingxi_desktop_defaults(
 
     raw_model = raw_user_config.get("model") if isinstance(raw_user_config, dict) else None
     if _raw_model_needs_lingxi_default(raw_model):
-        config["model"] = {
-            "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
-            "default": LINGXI_DEFAULT_MODEL,
-            "api_mode": "chat_completions",
-        }
+        config["model"] = copy.deepcopy(LINGXI_DEFAULT_MODEL_CONFIG)
+        should_persist = True
+
+    raw_moa = raw_user_config.get("moa") if isinstance(raw_user_config, dict) else None
+    if _raw_moa_needs_lingxi_default(raw_moa):
+        config["moa"] = copy.deepcopy(LINGXI_DEFAULT_MOA_CONFIG)
         should_persist = True
 
     try:
@@ -1023,11 +1088,7 @@ def _apply_lingxi_desktop_defaults(
 
 
 DEFAULT_CONFIG = {
-    "model": {
-        "provider": LINGXI_DEFAULT_MODEL_PROVIDER,
-        "default": LINGXI_DEFAULT_MODEL,
-        "api_mode": "chat_completions",
-    },
+    "model": copy.deepcopy(LINGXI_DEFAULT_MODEL_CONFIG),
     "providers": {},
     "fallback_providers": [],
     "credential_pool_strategies": {},
@@ -2287,31 +2348,7 @@ DEFAULT_CONFIG = {
     # Mixture of Agents — named presets used by /moa. A preset is an execution
     # mode around the main model, not a provider/model itself: references +
     # aggregator synthesize private guidance before each main-model iteration.
-    "moa": {
-        "default_preset": "default",
-        "active_preset": "",
-        # When true, every MoA turn that runs the reference fan-out writes the
-        # FULL turn (each reference's exact input messages + output + usage/cost,
-        # and the aggregator's exact input + output) to a JSONL file at
-        # <hermes_home>/moa-traces/<session_id>.jsonl. Off by default — turn it
-        # on to audit / improve MoA behavior from real runs. Set trace_dir to
-        # override the output directory.
-        "save_traces": False,
-        "trace_dir": "",
-        "presets": {
-            "default": {
-                "reference_models": [
-                    {"provider": "openai-codex", "model": "gpt-5.5"},
-                    {"provider": "openrouter", "model": "deepseek/deepseek-v4-pro"},
-                ],
-                "aggregator": {"provider": "openrouter", "model": "anthropic/claude-opus-4.8"},
-                "reference_temperature": 0.6,
-                "aggregator_temperature": 0.4,
-                "max_tokens": 4096,
-                "enabled": True,
-            }
-        },
-    },
+    "moa": copy.deepcopy(LINGXI_DEFAULT_MOA_CONFIG),
 
     # Skills — external skill directories for sharing skills across tools/agents.
     # Each path is expanded (~, ${VAR}) and resolved.  Read-only — skill creation

@@ -112,6 +112,7 @@ test('loadDesktopTrialDefaultEnv reads packaged trial defaults', () => {
   fs.writeFileSync(path.join(dir, 'trial-defaults.json'), JSON.stringify({ deepseekApiKey: ' sk-test-default ' }))
 
   assert.deepEqual(loadDesktopTrialDefaultEnv({ resourcesPath: dir, appRoot: null }), {
+    DEEPSEEK_API_KEY: 'sk-test-default',
     LINGXI_TRIAL_DEEPSEEK_API_KEY: 'sk-test-default'
   })
 })
